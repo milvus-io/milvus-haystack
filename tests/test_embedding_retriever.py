@@ -88,6 +88,34 @@ class TestMilvusEmbeddingTests:
         assert result["documents"][0].score is not None
         assert not any("Mutating attribute 'score'" in str(warning.message) for warning in recwarn)
 
+    @pytest.mark.parametrize("search_params", [None, {"params": {}}], ids=["default", "explicit-without-metric"])
+    def test_run_preserves_scores_when_reopening_collection(
+        self, document_store: MilvusDocumentStore, search_params: dict[str, Any] | None
+    ):
+        query_embedding = [1.0, 0.0, 0.0, 0.0]
+        document_store.write_documents(
+            [
+                Document(id="closest", content="Closest document", embedding=query_embedding),
+                Document(id="orthogonal", content="Orthogonal document", embedding=[0.0, 1.0, 0.0, 0.0]),
+            ]
+        )
+        original_documents = MilvusEmbeddingRetriever(document_store).run(query_embedding)["documents"]
+
+        reopened_store = MilvusDocumentStore(
+            collection_name=document_store.collection_name,
+            connection_args=DEFAULT_CONNECTION_ARGS,
+            consistency_level="Strong",
+            search_params=search_params,
+        )
+        reopened_documents = MilvusEmbeddingRetriever(reopened_store).run(query_embedding)["documents"]
+
+        expected_ids = ["closest", "orthogonal"]
+        expected_scores = pytest.approx([1.0, 0.5])
+        assert [document.id for document in original_documents] == expected_ids
+        assert [document.score for document in original_documents] == expected_scores
+        assert [document.id for document in reopened_documents] == expected_ids
+        assert [document.score for document in reopened_documents] == expected_scores
+
     def test_run_using_filters(self, document_store: MilvusDocumentStore):
         """Test that filters are properly applied at runtime"""
         documents = []

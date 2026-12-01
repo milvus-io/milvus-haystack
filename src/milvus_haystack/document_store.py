@@ -581,8 +581,11 @@ class MilvusDocumentStore:
             self._create_collection(embeddings, metas)
         self._extract_fields()
         self._create_index()
-        self._create_search_params()
-        self._load(timeout=timeout)
+        index = self._get_index()
+        self._dense_metric_type: str | None = index["metric_type"] if index is not None else None
+        self._create_search_params(index)
+        if index is not None:
+            self._load(timeout=timeout)
 
     def _create_collection(self, embeddings: list, metas: list[dict] | None = None) -> None:
         # Determine embedding dim
@@ -697,15 +700,12 @@ class MilvusDocumentStore:
                 logger.error("Failed to create an index on collection: %s", self.collection_name)
                 raise err
 
-    def _create_search_params(self) -> None:
-        """Generate search params based on the current index type"""
-        if self._collection_exists and self.search_params is None:
-            index = self._get_index()
-            if index is not None:
-                index_type: str = index["index_type"]
-                metric_type: str = index["metric_type"]
-                self.search_params = self.default_search_params[index_type]  # {"metric_type": "L2", "params": {}}
-                self.search_params["metric_type"] = metric_type
+    def _create_search_params(self, index: dict[str, Any] | None) -> None:
+        """Generate search params based on the current index type."""
+        if index is not None and self.search_params is None:
+            index_type: str = index["index_type"]
+            self.search_params = self.default_search_params[index_type]
+            self.search_params["metric_type"] = index["metric_type"]
 
     def _get_index(self) -> dict[str, Any] | None:
         """Return the vector index information if it exists"""
@@ -718,11 +718,8 @@ class MilvusDocumentStore:
         return self.client.describe_index(self.collection_name, index_names[0])
 
     def _load(self, timeout: float | None = None) -> None:
-        """Load the collection if available."""
-        if (
-            self._get_index() is not None
-            and self.client.get_load_state(self.collection_name)["state"] == LoadState.NotLoad
-        ):
+        """Load the indexed collection if needed."""
+        if self.client.get_load_state(self.collection_name)["state"] == LoadState.NotLoad:
             if self.partition_names:
                 self.client.load_partitions(
                     self.collection_name,
@@ -937,9 +934,7 @@ class MilvusDocumentStore:
             """
             return (ip_score + 1) / 2.0
 
-        if not self.index_params:
-            return lambda x: x
-        metric_type = self.index_params.get("metric_type", None)
+        metric_type = self._dense_metric_type
         if metric_type == "L2":
             return _map_l2_to_similarity
         elif metric_type in ["IP", "COSINE"]:
