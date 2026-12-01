@@ -359,46 +359,46 @@ print(results["retriever"]["documents"][0])
 # Document(id=..., content: 'full text search is supported by Milvus.', embedding: vector of size 1536, sparse_embedding: vector with 48 non-zero elements)
 ```
 ### Hybrid retrieval with Milvus built-in BM25 function
-Milvus provides a built-in BM25 function that can generate sparse vectors directly from text fields. This approach simplifies the pipeline construction compared to using Haystack's sparse embedders, making it a useful complement to semantic search. The main differences are:
 
-1. We need to specify a `BM25BuiltInFunction` in the document store with some field specification parameters.
-2. We don't need to use the embedder explicitly since Milvus handles the sparse embedding in the Milvus server end.
-3. The pipeline is simpler with fewer components and connections, which is especially beneficial in hybrid retrieval setups.
+Milvus computes BM25 sparse embeddings from the document text and the query.
+Provide dense embeddings for both to run hybrid retrieval. In an application,
+use the same dense embedding model for documents and queries.
 
-Below is a complete example using Milvus' built-in BM25 function for hybrid retrieval. The code with `+` signs shows the simplified approach using Milvus' built-in functionality, while the code with `-` signs shows the original approach that requires explicit sparse embedding:
+This example uses fixed vectors and a temporary Milvus Lite database. It
+requires the `milvus-lite` extra from [Installation](#installation). The example
+prints the database directory, which you can remove after Python exits.
 
-```diff
-+ from milvus_haystack.function import BM25BuiltInFunction
-+ 
-  document_store = MilvusDocumentStore(
-      connection_args={"uri": "http://localhost:19530"},
-      sparse_vector_field="sparse_vector",
-      text_field="text",
-+     builtin_function=[
-+         BM25BuiltInFunction(  # The BM25 function converts the text into a sparse vector.
-+             input_field_names="text", output_field_names="sparse_vector",
-+         )
-+     ],
-      drop_old=True,
-  )
-- sparse_document_embedder = FastembedSparseDocumentEmbedder()
-  writer = DocumentWriter(document_store=document_store, policy=DuplicatePolicy.NONE)
-  indexing_pipeline = Pipeline()
-- indexing_pipeline.add_component("sparse_document_embedder", sparse_document_embedder)
-  indexing_pipeline.add_component("writer", writer)
-- indexing_pipeline.connect("sparse_document_embedder", "writer")
-- indexing_pipeline.run({"sparse_document_embedder": {"documents": documents}})
-+ indexing_pipeline.run({"writer": {"documents": documents}})
-  retrieval_pipeline = Pipeline()
-- retrieval_pipeline.add_component("sparse_text_embedder", FastembedSparseTextEmbedder())
-  retrieval_pipeline.add_component("sparse_retriever", MilvusSparseEmbeddingRetriever(document_store=document_store))
-- retrieval_pipeline.connect("sparse_text_embedder.sparse_embedding", "sparse_retriever.query_sparse_embedding")
-  query = "who supports full text search?"
-- result = retrieval_pipeline.run({"sparse_text_embedder": {"text": query}})
-+ result = retrieval_pipeline.run({"sparse_retriever": {"query_text": query}})
-  print(result["sparse_retriever"]["documents"][0])
+```python
+from pathlib import Path
+from tempfile import mkdtemp
+
+from haystack import Document
+
+from milvus_haystack import MilvusDocumentStore, MilvusHybridRetriever
+from milvus_haystack.function import BM25BuiltInFunction
+
+database_dir = Path(mkdtemp(prefix="milvus-haystack-bm25-"))
+document_store = MilvusDocumentStore(
+    connection_args={"uri": str(database_dir / "hybrid-bm25.db")},
+    sparse_vector_field="sparse_vector",
+    builtin_function=BM25BuiltInFunction(
+        input_field_names="text", output_field_names="sparse_vector"
+    ),
+)
+try:
+    document_store.write_documents(
+        [
+            Document(content="Milvus supports full text search.", embedding=[1.0, 0.0]),
+            Document(content="The ocean contains salt water.", embedding=[0.0, 1.0]),
+        ]
+    )
+    retriever = MilvusHybridRetriever(document_store=document_store, top_k=1)
+    result = retriever.run(query_embedding=[1.0, 0.0], query_text="full text search")
+    print(result["documents"][0].content)
+    print(f"Database files are in {database_dir}")
+finally:
+    document_store.client.close()
 ```
-
 
 ## License
 
