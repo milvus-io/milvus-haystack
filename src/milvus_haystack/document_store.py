@@ -199,6 +199,7 @@ class MilvusDocumentStore:
         self.sparse_search_params = sparse_search_params
         self._partition_key_field = partition_key_field
         self.fields: list[str] = []
+        self._embedding_dim: int | None = None
         self.partition_names = partition_names
         self.replica_number = replica_number
         self.timeout = timeout
@@ -394,12 +395,13 @@ class MilvusDocumentStore:
                 f"but got {policy}. Falling back to `DuplicatePolicy.NONE`."
             )
 
-        # Check embeddings
-        embedding_dim = 128
-        for doc in documents_cp:
-            if doc.embedding is not None:
-                embedding_dim = len(doc.embedding)
-                break
+        embedding_dim = self._embedding_dim
+        if embedding_dim is None:
+            embedding_dim = 128
+            for doc in documents_cp:
+                if doc.embedding is not None:
+                    embedding_dim = len(doc.embedding)
+                    break
         empty_embedding = False
         empty_sparse_embedding = False
         normalized_documents = []
@@ -639,8 +641,10 @@ class MilvusDocumentStore:
         """Grab the existing fields from the Collection"""
         if self._collection_exists:
             schema_info = self.client.describe_collection(self.collection_name)
-            for x in schema_info["fields"]:
-                self.fields.append(x["name"])
+            for field in schema_info["fields"]:
+                self.fields.append(field["name"])
+                if field["name"] == self._vector_field:
+                    self._embedding_dim = field["params"]["dim"]
 
     def _create_index(self) -> None:
         """Create an index on the collection"""
