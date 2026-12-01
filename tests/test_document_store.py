@@ -33,6 +33,25 @@ class TestDocumentStore(CountDocumentsTest, WriteDocumentsTest, DeleteDocumentsT
         assert document_store.count_documents() == 3
         assert return_value == 3
 
+    @pytest.mark.parametrize("reopen", [False, True], ids=["same-instance", "deserialized"])
+    def test_write_text_only_batch_to_existing_collection(self, *, reopen: bool):
+        store = MilvusDocumentStore(
+            collection_name="TestMilvusWriteMissingEmbedding",
+            connection_args=DEFAULT_CONNECTION_ARGS,
+            consistency_level="Strong",
+            drop_old=True,
+            vector_field="custom_vector",
+        )
+        embedded = Document(id="embedded", content="Embedded document", embedding=[1.0, 0.0, 0.0, 0.0])
+        text_only = Document(id="text-only", content="Text-only document")
+        assert store.write_documents([embedded]) == 1
+
+        if reopen:
+            store = MilvusDocumentStore.from_dict(store.to_dict())
+
+        assert store.write_documents([text_only]) == 1
+        assert {doc.id: doc for doc in store.filter_documents()} == {embedded.id: embedded, text_only.id: text_only}
+
     def test_delete_documents(self, document_store: DocumentStore):
         """
         Test delete_documents() normal behaviour.
